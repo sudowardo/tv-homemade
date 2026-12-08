@@ -13,7 +13,6 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.graphics.drawable.toBitmap
 
 data class TvApp(
     val packageName: String,
@@ -118,12 +117,13 @@ class AppRepository(private val context: Context, private val layout: LayoutStor
         val bannerDrawable = if (isLiveTv) null else info.loadBanner(pm)
         val banner = when {
             isLiveTv -> liveTvCard()
-            bannerDrawable != null -> bannerDrawable.toBitmap(BANNER_WIDTH, BANNER_HEIGHT, Bitmap.Config.ARGB_8888)
+            bannerDrawable != null -> bannerCard(bannerDrawable)
             else -> iconCard(info.loadIcon(pm))
         }
         // Two-step downscale smooths out hard edges before the GPU stretches it to full screen.
         val tiny = Bitmap.createScaledBitmap(banner, 12, 7, true)
         val backdrop = Bitmap.createScaledBitmap(tiny, 48, 27, true)
+        tiny.recycle()
         return TvApp(
             packageName = info.packageName,
             label = label,
@@ -135,8 +135,17 @@ class AppRepository(private val context: Context, private val layout: LayoutStor
         )
     }
 
+    private fun bannerCard(drawable: Drawable): Bitmap {
+        val card = Bitmap.createBitmap(BANNER_WIDTH, BANNER_HEIGHT, Bitmap.Config.RGB_565)
+        val canvas = Canvas(card)
+        canvas.drawColor(ICON_CARD_COLOR)
+        drawable.setBounds(0, 0, BANNER_WIDTH, BANNER_HEIGHT)
+        drawable.draw(canvas)
+        return card
+    }
+
     private fun liveTvCard(): Bitmap {
-        val card = Bitmap.createBitmap(BANNER_WIDTH, BANNER_HEIGHT, Bitmap.Config.ARGB_8888)
+        val card = Bitmap.createBitmap(BANNER_WIDTH, BANNER_HEIGHT, Bitmap.Config.RGB_565)
         val paint = Paint().apply {
             shader = LinearGradient(
                 0f, 0f, BANNER_WIDTH.toFloat(), BANNER_HEIGHT.toFloat(),
@@ -148,7 +157,7 @@ class AppRepository(private val context: Context, private val layout: LayoutStor
     }
 
     private fun iconCard(icon: Drawable): Bitmap {
-        val card = Bitmap.createBitmap(BANNER_WIDTH, BANNER_HEIGHT, Bitmap.Config.ARGB_8888)
+        val card = Bitmap.createBitmap(BANNER_WIDTH, BANNER_HEIGHT, Bitmap.Config.RGB_565)
         val canvas = Canvas(card)
         canvas.drawColor(ICON_CARD_COLOR)
         val size = 96

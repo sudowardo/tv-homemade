@@ -6,7 +6,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -49,17 +48,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -84,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import dev.tvhomemade.launcher.AppCatalog
 import dev.tvhomemade.launcher.InputKind
 import dev.tvhomemade.launcher.R
@@ -108,6 +113,9 @@ private val HeroHeight = 96.dp
 private const val DOCK_SLOTS = 4
 private const val GRID_COLUMNS = 5
 private val TileSpacing = 22.dp
+private val FocusRingGap = 3.dp
+private val FocusRingWidth = 4.dp
+private const val DIMMED_TILE_ALPHA = 0.5f
 
 // One variable font file. The weight axis has to be set explicitly: on this TV the FontWeight
 // alone only picked the matching entry and every weight rendered identically thin.
@@ -147,8 +155,14 @@ fun LauncherScreen(
     // (a tile that lands in another row or section is recreated and loses focus).
     var pendingFocus by remember { mutableStateOf<String?>(null) }
     var initialFocusDone by remember { mutableStateOf(false) }
+    var focusedApp by remember { mutableStateOf<TvApp?>(null) }
     LaunchedEffect(catalog != null) {
-        if (catalog == null || initialFocusDone) return@LaunchedEffect
+        if (catalog == null) {
+            initialFocusDone = false
+            focusedApp = null
+            return@LaunchedEffect
+        }
+        if (initialFocusDone) return@LaunchedEffect
         pendingFocus = (catalog.dock + catalog.grid).firstOrNull()?.packageName
         initialFocusDone = true
     }
@@ -163,7 +177,6 @@ fun LauncherScreen(
         }
     }
     val scope = rememberCoroutineScope()
-    var focusedApp by remember { mutableStateOf<TvApp?>(null) }
     val heroApp = focusedApp ?: catalog?.dock?.firstOrNull() ?: catalog?.grid?.firstOrNull()
     // Non-null while the inputs panel is open.
     var inputs by remember { mutableStateOf<List<TvInputEntry>?>(null) }
@@ -260,7 +273,7 @@ private fun Backdrop(app: TvApp?, overlay: @Composable () -> Unit) {
                 bitmap = current.backdrop,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.High,
+                filterQuality = FilterQuality.Low,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -281,7 +294,7 @@ private fun Backdrop(app: TvApp?, overlay: @Composable () -> Unit) {
 
 /**
  * Placed right of the hero title and below the clock so no text lands on a face; the faded
- * edges keep it from reading as a framed picture.
+ * edges are pre-baked on CPU by [dev.tvhomemade.launcher.BackdropPhoto] to avoid an offscreen GPU layer.
  */
 @Composable
 private fun BackdropPhoto(photo: ImageBitmap) {
@@ -289,35 +302,10 @@ private fun BackdropPhoto(photo: ImageBitmap) {
         Image(
             bitmap = photo,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.TopCenter,
-            alpha = 0.6f,
+            contentScale = ContentScale.FillBounds,
             modifier = Modifier
                 .padding(start = 420.dp, top = 44.dp)
-                .size(width = 350.dp, height = 400.dp)
-                // Offscreen compositing is required for DstIn to mask only this layer, not the backdrop below.
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        Brush.horizontalGradient(
-                            0f to Color.Transparent,
-                            0.3f to Color.Black,
-                            0.7f to Color.Black,
-                            1f to Color.Transparent,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                    drawRect(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.12f to Color.Black,
-                            0.5f to Color.Black,
-                            0.85f to Color.Transparent,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                },
+                .size(width = 350.dp, height = 400.dp),
         )
     }
 }
@@ -325,10 +313,13 @@ private fun BackdropPhoto(photo: ImageBitmap) {
 @Composable
 private fun TopBar(onOpenInputs: () -> Unit, onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            value = System.currentTimeMillis()
-            delay(60_000 - value % 60_000)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val now by produceState(System.currentTimeMillis(), lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(60_000 - value % 60_000)
+            }
         }
     }
     val locale = Locale.getDefault()
@@ -391,6 +382,14 @@ private fun HomeContent(
     onMoveDone: () -> Unit,
 ) {
     val hasDock = catalog.dock.isNotEmpty()
+    // Null while focus is on the top bar, so the tiles are only dimmed when one of them is selected.
+    var focusedTile by remember { mutableStateOf<String?>(null) }
+    fun dimmed(app: TvApp) = focusedTile != null && focusedTile != app.packageName
+    // Focus moving between tiles reports the new tile before or after the old one lets go; only
+    // clear if nothing else took over.
+    fun focusLost(app: TvApp) {
+        if (focusedTile == app.packageName) focusedTile = null
+    }
     // What each arrow does to the moving tile: a step inside its section, or a jump between the
     // dock and the first grid row. Null means that arrow does nothing (there is no wrapping).
     fun moveHandler(app: TvApp, inDock: Boolean): MoveHandler? {
@@ -437,9 +436,12 @@ private fun HomeContent(
                         large = true,
                         // Back on the dock the title belongs on screen again, as on Apple TV.
                         onFocused = {
+                            focusedTile = app.packageName
                             onFocus(app)
                             onDockFocused()
                         },
+                        onFocusLost = { focusLost(app) },
+                        dimmed = dimmed(app),
                         onClick = { onLaunch(app) },
                         onLongClick = { onStartMove(app) },
                         requestFocus = app.packageName == focusRequestFor,
@@ -472,7 +474,12 @@ private fun HomeContent(
                         AppTile(
                             app = app,
                             large = false,
-                            onFocused = { onFocus(app) },
+                            onFocused = {
+                                focusedTile = app.packageName
+                                onFocus(app)
+                            },
+                            onFocusLost = { focusLost(app) },
+                            dimmed = dimmed(app),
                             onClick = { onLaunch(app) },
                             onLongClick = { onStartMove(app) },
                             requestFocus = app.packageName == focusRequestFor,
@@ -493,6 +500,8 @@ private fun AppTile(
     app: TvApp,
     large: Boolean,
     onFocused: () -> Unit,
+    onFocusLost: () -> Unit,
+    dimmed: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     requestFocus: Boolean,
@@ -517,32 +526,38 @@ private fun AppTile(
     }
     val scale by animateFloatAsState(
         targetValue = when {
-            moving -> 1.16f
-            focused -> 1.1f
+            moving -> 1.2f
+            focused -> 1.15f
             else -> 1f
         },
         animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow),
         label = "tileScale",
     )
-    // Only the focused tile casts a shadow; resting shadows overlapped into a muddy band between rows.
-    val lift by animateDpAsState(if (focused) 16.dp else 0.dp, label = "tileLift")
     val highlight by animateFloatAsState(if (focused) 1f else 0f, label = "tileHighlight")
-    val shape = RoundedCornerShape(if (large) 14.dp else 12.dp)
+    val dim by animateFloatAsState(if (dimmed) 1f else 0f, label = "tileDim")
+    val cornerRadius = if (large) 14.dp else 12.dp
+    val shape = RoundedCornerShape(cornerRadius)
 
     Box(
         modifier = modifier
+            // The grown tile and its ring overlap the neighbours; draw them on top.
+            .zIndex(if (focused) 1f else 0f)
             .aspectRatio(16f / 9f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                shadowElevation = lift.toPx()
+            }
+            // Between the two layers: scaled with the tile, but outside the clip so it never covers the banner.
+            .focusRing(alpha = { highlight }, cornerRadius = cornerRadius)
+            .graphicsLayer {
                 this.shape = shape
                 clip = true
             }
+            .tileOverlays(dim = { dim }, highlight = { highlight })
             .focusRequester(focusRequester)
             .onFocusChanged { state ->
+                if (state.isFocused) onFocused() else if (focused) onFocusLost()
                 focused = state.isFocused
-                if (state.isFocused) onFocused()
             }
             // Ahead of dpadClickable so OK ends the move instead of launching the app.
             .then(if (move != null) Modifier.moveKeys(move) else Modifier)
@@ -567,21 +582,54 @@ private fun AppTile(
                     .padding(horizontal = 10.dp, vertical = 10.dp),
             )
         }
-        // Glossy sheen across the top plus a thin rim: the "lifted glass" look of the focused tile.
-        Box(
-            Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = highlight }
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.22f),
-                        0.45f to Color.Transparent,
-                    ),
-                )
-                .border(2.dp, Color.White.copy(alpha = 0.75f), shape),
-        )
         if (move != null) MoveArrows(move, large)
     }
+}
+
+private val TileSheenBrush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.22f),
+    0.45f to Color.Transparent,
+)
+
+/**
+ * Draws the dimmed-neighbour scrim and the focused glossy sheen directly in the draw phase so each
+ * tile avoids two extra child layers on a low-end TV GPU.
+ */
+private fun Modifier.tileOverlays(dim: () -> Float, highlight: () -> Float): Modifier = drawWithContent {
+    drawContent()
+    val dimAlpha = dim()
+    if (dimAlpha > 0f) {
+        drawRect(Color.Black, alpha = dimAlpha * DIMMED_TILE_ALPHA)
+    }
+    val sheenAlpha = highlight()
+    if (sheenAlpha > 0f) {
+        drawRect(TileSheenBrush, alpha = sheenAlpha)
+    }
+}
+
+/**
+ * White ring around the tile, outside its bounds, with a dark gap between the two so it stands out
+ * on light banners (Disney+, Prime) as well as on the dark background.
+ */
+private fun Modifier.focusRing(alpha: () -> Float, cornerRadius: Dp): Modifier = drawWithContent {
+    drawContent()
+    // Read here, in the draw phase, so the fade animates without recomposing the tile.
+    val ringAlpha = alpha()
+    if (ringAlpha == 0f) return@drawWithContent
+    val gap = FocusRingGap.toPx()
+    fun outline(outset: Float, width: Float, color: Color) {
+        val offset = outset + width / 2
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(-offset, -offset),
+            size = Size(size.width + 2 * offset, size.height + 2 * offset),
+            cornerRadius = CornerRadius(cornerRadius.toPx() + offset),
+            style = Stroke(width),
+            alpha = ringAlpha,
+        )
+    }
+    outline(0f, gap, Color.Black.copy(alpha = 0.7f))
+    outline(gap, FocusRingWidth.toPx(), Color.White)
 }
 
 /** One action per arrow; null where the tile cannot go, which also hides that chevron. */

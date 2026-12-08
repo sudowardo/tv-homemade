@@ -2,6 +2,7 @@ package dev.tvhomemade.launcher
 
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -32,10 +33,14 @@ class MainActivity : ComponentActivity() {
     private val state = mutableStateOf<LoadState>(LoadState.Loading)
     private var loadJob: Job? = null
     private val photo = mutableStateOf<ImageBitmap?>(null)
+    private var photoJob: Job? = null
+    private var started = false
+    private var needsReload = true
+    private var hasPhoto = true
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            reload()
+            if (started) reload() else needsReload = true
         }
     }
 
@@ -57,8 +62,6 @@ class MainActivity : ComponentActivity() {
         // Package broadcasts are protected and only the system can send them, so exporting is harmless.
         ContextCompat.registerReceiver(this, packageReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
 
-        reload()
-        loadPhoto()
         setContent {
             LauncherScreen(
                 state = state.value,
@@ -72,6 +75,40 @@ class MainActivity : ComponentActivity() {
                 onChangeSection = { app -> rearrange { it.withSectionChanged(app) } },
                 onMoveFinished = { (state.value as? LoadState.Ready)?.let { saveLayout(it.catalog) } },
             )
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        if (needsReload || state.value !is LoadState.Ready) {
+            needsReload = false
+            reload()
+        }
+        if (photo.value == null && hasPhoto) loadPhoto()
+    }
+
+    override fun onStop() {
+        started = false
+        photoJob?.cancel()
+        photo.value = null
+        super.onStop()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            photoJob?.cancel()
+            photo.value = null
+        }
+        // Drop cached tile banners while hidden under memory pressure so streaming apps get the RAM.
+        if (!started && (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)) {
+            loadJob?.cancel()
+            state.value = LoadState.Loading
+            needsReload = true
         }
     }
 
@@ -94,16 +131,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Read once per process: tools/set-photo.ps1 restarts the launcher after pushing a new photo.
     private fun loadPhoto() {
-        lifecycleScope.launch {
+        photoJob?.cancel()
+        photoJob = lifecycleScope.launch {
             try {
-                photo.value = withContext(Dispatchers.IO) { BackdropPhoto.load(applicationContext) }
+                val loaded = withContext(Dispatchers.IO) { BackdropPhoto.load(applicationContext) }
+                hasPhoto = loaded != null
+                photo.value = loaded
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // The home screen must keep working, so the photo is skipped, but not silently.
                 Log.e(TAG, "Could not load the backdrop photo", e)
+                hasPhoto = false
                 Toast.makeText(this@MainActivity, "No se pudo leer la foto de fondo", Toast.LENGTH_LONG).show()
             }
         }
