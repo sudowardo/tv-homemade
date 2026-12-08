@@ -5,6 +5,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 $DefaultDeviceList = Join-Path $RepoRoot "devices\jvc-changhong-ai-pont\debloat.txt"
+$DefaultRestrictList = Join-Path $RepoRoot "devices\jvc-changhong-ai-pont\background-restrict.txt"
 $LauncherPackage = "dev.tvhomemade.launcher"
 $LauncherHome = "$LauncherPackage/.MainActivity"
 $LauncherDream = "$LauncherPackage/.ClockDream"
@@ -40,6 +41,8 @@ $script:failures = @()
 
 function Resolve-Adb {
     if ($Adb) { return $Adb }
+    $local = Join-Path $RepoRoot ".toolchain\android-sdk\platform-tools\adb.exe"
+    if (Test-Path $local) { return $local }
     $onPath = Get-Command adb -ErrorAction SilentlyContinue
     if ($onPath) { return $onPath.Source }
     # winget installs platform-tools without always refreshing PATH in already open shells.
@@ -70,8 +73,15 @@ function Invoke-TvShell([string]$Command, [string]$ExpectPattern) {
         Write-Host "[dry-run] adb shell $Command"
         return
     }
-    $output = (& $script:adbPath -s $TvHost shell $Command 2>&1) -join " "
-    if ($LASTEXITCODE -ne 0 -or ($ExpectPattern -and $output -notmatch $ExpectPattern)) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = (& $script:adbPath -s $TvHost shell $Command 2>&1) -join " "
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($code -ne 0 -or ($ExpectPattern -and $output -notmatch $ExpectPattern)) {
         $script:failures += "$Command -> $output"
         Write-Host "FAIL  $Command -> $output" -ForegroundColor Red
     } else {
@@ -88,6 +98,33 @@ function Get-TvShell([string]$Command) {
 function Get-HomeActivity {
     (Get-TvShell "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME") -split "\s+" |
         Select-Object -Last 1
+}
+
+function Get-InstalledPackages {
+    $set = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($line in (Get-TvShell "pm list packages") -split "`n") {
+        $pkg = ($line -replace "^package:", "").Trim()
+        if ($pkg) { [void]$set.Add($pkg) }
+    }
+    return ,$set
+}
+
+function Get-ForegroundPackage {
+    $out = Get-TvShell "dumpsys activity activities"
+    foreach ($line in $out -split "`n") {
+        if ($line -match 'mResumedActivity:.*\s([A-Za-z0-9_.]+)/') {
+            return $Matches[1]
+        }
+    }
+    return $null
+}
+
+function Resolve-RestrictList([string]$ExplicitPath, [string]$DebloatListPath) {
+    if ($ExplicitPath) { return $ExplicitPath }
+    $sibling = Join-Path (Split-Path $DebloatListPath -Parent) "background-restrict.txt"
+    if (Test-Path $sibling) { return $sibling }
+    if (Test-Path $DefaultRestrictList) { return $DefaultRestrictList }
+    return $null
 }
 
 function Read-PackageList([string]$Path) {

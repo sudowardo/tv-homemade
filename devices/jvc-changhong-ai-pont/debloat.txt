@@ -9,6 +9,12 @@ com.homwee.store                          # Homwee app store, duplicates Play St
 com.homwee.help                           # Vendor help/manual app
 com.homwee.upgrade                        # Vendor app updater; firmware updates are separate
 android.autoinstalls.config.homwee        # Pushes promoted apps on first boot
+com.homwee.chtvmanager                    # Vendor TV manager/cleaner (~19 MB resident, starts on boot)
+com.homwee.chinstallapk                   # Vendor APK installer for TV Manager (~12 MB)
+com.homwee.aipont                         # Changhong AI PONT promo/channels (starts on boot)
+com.homwee.multiscreenshare               # Vendor screen mirroring
+com.homwee.mmp.screenshare                # Vendor AirPlay receiver (starts on boot)
+com.homwee.mmp.imageplayer                # Vendor USB photo viewer (LARGE_HEAP)
 
 # Google extras nobody in the house uses
 com.google.android.feedback               # Feedback reporter
@@ -18,11 +24,17 @@ com.google.android.syncadapters.calendar  # Calendar sync, no calendar on a TV
 com.google.android.onetimeinitializer     # First-boot setup, already done
 com.google.android.katniss                # Google Assistant and voice search (~46 MB resident)
 com.google.android.marvin.talkback        # Screen reader; keep it if anyone needs accessibility
+com.google.android.backdrop               # Ambient Mode screensaver, replaced by ClockDream (up to 92 MB with WebView)
+com.google.android.apps.mediashell        # Chromecast built-in (~15-33 MB resident in Visible/Perceptible)
+com.google.android.apps.nbu.smartconnect.tv # Google TV Smart Connect
 
 # System extras
 com.android.printspooler                  # Printing
 com.android.dreams.basic                  # Basic screensaver, replaced by the tv-homemade clock
+com.android.providers.calendar            # Calendar storage (~7 MB), no calendar on a TV
+com.android.settings.intelligence         # Settings suggestions (~4-6 MB)
 
 # Stock home screen. Only safe once tv-homemade is the home app; disable.ps1 checks this.
 com.google.android.tvlauncher             # Stock launcher, ~190 MB while on screen
 com.google.android.tvrecommendations      # Feeds the stock launcher's rows
+com.google.android.leanbacklauncher.partnercustomizer # Customizer for the stock launcher

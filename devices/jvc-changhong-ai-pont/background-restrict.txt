@@ -1,0 +1,15 @@
+# Streaming apps restricted from staying resident in the background on a 1.5 GB RAM TV.
+# One package per line; text after # is ignored.
+# tools/disable.ps1 sets RUN_IN_BACKGROUND and RUN_ANY_IN_BACKGROUND to ignore via `cmd appops`,
+# and tools/restore.ps1 resets both to default. Uninstalled packages in this list are skipped.
+
+com.netflix.ninja                    # Keeps ~100-153 MB alive in B Services even when unused
+com.wbd.stream                       # Max
+com.apple.atve.androidtv.appletv     # Apple TV; wakes periodically in the background
+com.disney.disneyplus                # Disney+
+com.amazon.amazonvideo.livingroom    # Prime Video
+com.google.android.youtube.tv        # YouTube; also wakes recommendations workers
+com.google.android.youtube.tvmusic   # YouTube Music
+com.directv.dtvlatam                 # DGO
+com.crunchyroll.crunchyroid          # Crunchyroll
+com.mubi                             # MUBI

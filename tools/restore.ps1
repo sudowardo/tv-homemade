@@ -16,6 +16,7 @@ param(
     [string]$TvHost = $env:TV_HOST,
     [string]$Adb,
     [string]$List,
+    [string]$RestrictList,
     # Google TV devices ship a different launcher; check backup\<timestamp>\ or `cmd package query-activities` for its name.
     [string]$StockHome = "com.google.android.tvlauncher/.MainActivity",
     [string]$StockScreensaver = "com.google.android.backdrop/.Backdrop",
@@ -25,8 +26,10 @@ param(
 
 . "$PSScriptRoot\common.ps1"
 if (-not $List) { $List = $DefaultDeviceList }
+$RestrictList = Resolve-RestrictList $RestrictList $List
 
 $packages = Read-PackageList $List
+$restrictPackages = if ($RestrictList) { Read-PackageList $RestrictList } else { @() }
 $stockHomePackage = ($StockHome -split "/")[0]
 if ($packages -notcontains $stockHomePackage) {
     Write-Host "Note: $stockHomePackage is not in $List; assuming it is already enabled."
@@ -34,9 +37,21 @@ if ($packages -notcontains $stockHomePackage) {
 
 Connect-Tv
 
+$installed = if (-not $DryRun) { Get-InstalledPackages } else { $null }
+
 Write-Host "`n== Re-enabling $($packages.Count) packages from $List"
 foreach ($pkg in $packages) {
     Invoke-TvShell "pm enable $pkg" "new state: enabled"
+}
+
+if ($restrictPackages.Count -gt 0) {
+    Write-Host "`n== Restoring background execution for $($restrictPackages.Count) packages from $RestrictList"
+    Invoke-TvShell "cmd deviceidle sys-whitelist reset"
+    foreach ($pkg in $restrictPackages) {
+        if (-not $DryRun -and -not $installed.Contains($pkg)) { continue }
+        Invoke-TvShell "cmd appops set $pkg RUN_IN_BACKGROUND default"
+        Invoke-TvShell "cmd appops set $pkg RUN_ANY_IN_BACKGROUND default"
+    }
 }
 
 Write-Host "`n== Stock launcher as home"
